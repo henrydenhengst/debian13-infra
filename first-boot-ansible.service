@@ -1,0 +1,14 @@
+[Unit]
+Description=FreeBoot Ansible first-boot provisioning
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/first-boot-ansible.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/first-boot-ansible.sh
+RemainAfterExit=yes
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target
