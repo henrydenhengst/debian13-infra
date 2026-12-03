@@ -2,24 +2,30 @@ cat << 'SCRIPT' > ~/setup-debian13-infra-agent.sh
 #!/usr/bin/env bash
 # ==============================================================================
 # Script:      setup-debian13-infra-agent.sh
-# Doel:        Richt op Omarchy een lokale werkplek in voor het werken met een
-#              terminal AI-agent (Gemini CLI via mise) op de repository
-#              `henrydenhengst/debian13-infra`.
+# Doel:        Richt op Omarchy een lokale werkplek in voor het werken met
+#              terminal AI-agents (zoals Claude Code en Codex CLI) op de
+#              repository `henrydenhengst/debian13-infra`.
 #
 # Wat dit script doet:
-#   1. Controleert of `git`, `omarchy-pkg-add` en `mise` aanwezig zijn.
-#   2. Installeert ontbrekende officiële Arch-pakketten (github-cli, ansible,
-#      ansible-lint, tmux) via `omarchy-pkg-add` (geen AUR).
-#   3. Installeert `@google/gemini-cli` in userspace via `mise`.
-#   4. Controleert GitHub CLI-authenticatie (`gh`) en SSH-toegang tot github.com.
-#   5. Kloont de repository naar `$PROJECT_DIR` of haalt remote refs op (`fetch`)
-#      zonder een bestaande lokale werkmap ongewenst te overschrijven.
-#   6. Schrijft een lokale `AGENTS.md` met projectregels en sluit dit bestand
-#      via `.git/info/exclude` uit van `git status` / commits.
+#   1. Controleert of vereiste basiscommando's (`git`, `omarchy-pkg-add`, `curl`)
+#      beschikbaar zijn voordat er iets wordt geïnstalleerd of opgehaald.
+#   2. Installeert ontbrekende officiële Arch-pakketten (`github-cli`, `ansible`,
+#      `ansible-lint`, `tmux`) via `omarchy-pkg-add` (zonder AUR).
+#   3. Installeert optioneel `claude` (Claude Code) en/of `codex` (Codex CLI)
+#      via hun officiële installatiescripts zonder AUR-pakketten.
+#   4. Controleert GitHub CLI-authenticatie (`gh`) en SSH-toegang tot
+#      `git@github.com` voor klonen, branches en pull requests.
+#   5. Kloont de repository naar `$PROJECT_DIR` bij een nieuwe setup, of haalt
+#      alleen remote refs op (`fetch`) bij een bestaande Git-checkout zodat
+#      lokale wijzigingen en branches niet worden overschreven.
+#   6. Genereert een lokale `AGENTS.md` met projectregels voor `debian13-infra`
+#      en sluit het bestand uit via `.git/info/exclude` zodat `git status`
+#      schoon blijft.
 #
 # Randvoorwaarden en aannames:
-#   - Draait op Omarchy (Arch Linux-basis met `omarchy-pkg-add` en `mise`).
-#   - Gebruikt uitsluitend officiële repositories en `mise` (geen AUR-pakketten).
+#   - Draait op Omarchy (Arch Linux-basis met `omarchy-pkg-add`).
+#   - Vermijdt de AUR; gebruikt uitsluitend officiële repositories en
+#     officiële tool-installers.
 #   - Verwacht een werkende SSH-sleutel op GitHub voor `git@github.com:...`.
 #   - Werkt idempotent bij herhaald uitvoeren: bestaande pakketten worden niet
 #     opnieuw geïnstalleerd en bestaande repo's worden niet vernietigd.
@@ -28,28 +34,38 @@ cat << 'SCRIPT' > ~/setup-debian13-infra-agent.sh
 #   chmod +x ~/setup-debian13-infra-agent.sh
 #   ~/setup-debian13-infra-agent.sh
 #
-# Na afloop starten:
-#   cd ~/projects/debian13-infra && gemini
+# Aanbevolen multi-agent werkwijze:
+#   - Laat één hoofdagent (bijv. `claude` of `codex`) op een aparte
+#     feature-branch (`git switch -c feat/...`) wijzigingen doorvoeren en
+#     checks draaien (`ansible-lint`, `ansible-playbook --syntax-check`,
+#     `bash -n`).
+#   - Gebruik een tweede model (zoals DeepSeek of de andere CLI) als kritische
+#     second opinion op `git diff` of complexe delen (schijf-/LVM-logica,
+#     `chroot`-gedrag) voordat je zelf commit en pusht.
 #
 # Foutopsporing:
-#   - Bij een fout toont de ERR-trap het exacte regelnummer en commando.
-#   - Mislukt de SSH-check, controleer dan je SSH-agent/key (~/.ssh/) of voeg
+#   - Bij een fout meldt de ERR-trap direct het regelnummer en commando.
+#   - Faalt de SSH-check, controleer dan je SSH-agent/key (~/.ssh/) of voeg
 #     je sleutel toe via `gh ssh-key add`.
-#   - Bestaat `$PROJECT_DIR` al zonder `.git`, dan stopt het script bewust om
-#     geen bestaande bestanden in die map te verstoren.
+#   - Bestaat `$PROJECT_DIR` al zonder `.git`, dan stopt het script bewust
+#     om bestaande bestanden in die map niet te verstoren.
 # ==============================================================================
 
 set -Eeuo pipefail
 
 trap 'echo "FOUT op regel $LINENO bij commando: $BASH_COMMAND" >&2' ERR
 
-# Pad waar de repository en lokale AGENTS.md worden geplaatst.
+# Doel-repository en lokale werkmap op Omarchy.
 REPO_URL="git@github.com:henrydenhengst/debian13-infra.git"
 PROJECT_DIR="$HOME/projects/debian13-infra"
 
-# Stap 1: Controleer verplichte basiscommando's vóór installatie of netwerkacties.
+# Schakelaars voor CLI-agents (1 = installeren indien nog niet aanwezig, 0 = uit).
+INSTALL_CLAUDE=1
+INSTALL_CODEX=1
+
+# Stap 1: Controleer basisgereedschap vóór netwerk- of pakketacties.
 echo "==> 1. Basisvoorwaarden controleren..."
-for cmd in git omarchy-pkg-add mise; do
+for cmd in git omarchy-pkg-add curl; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "FOUT: vereist commando '$cmd' niet gevonden." >&2
         exit 1
@@ -66,29 +82,41 @@ for pkg in github-cli ansible ansible-lint tmux; do
     fi
 done
 
-# Stap 3: Installeer de Gemini CLI geïsoleerd in userspace via mise.
-echo "==> 3. Gemini CLI installeren in userspace via mise..."
-mise use -g npm:@google/gemini-cli
+# Stap 3: Installeer gekozen terminal-agents zonder AUR.
+echo "==> 3. Gekozen terminal-agents installeren (zonder AUR)..."
+if [ "$INSTALL_CLAUDE" -eq 1 ]; then
+    if ! command -v claude >/dev/null 2>&1; then
+        curl -fsSL https://claude.ai/install.sh | bash
+    else
+        echo "Claude Code ('claude') is al aanwezig."
+    fi
+fi
 
-# Stap 4: Verifieer zowel `gh`-login (voor PR's/issues) als SSH (voor git clone/push).
+if [ "$INSTALL_CODEX" -eq 1 ]; then
+    if ! command -v codex >/dev/null 2>&1; then
+        curl -fsSL https://chatgpt.com/codex/install.sh | sh
+    else
+        echo "Codex CLI ('codex') is al aanwezig."
+    fi
+fi
+
+# Stap 4: Verifieer zowel GitHub CLI (`gh`) als SSH-toegang tot github.com.
 echo "==> 4. GitHub CLI en SSH-toegang controleren..."
 if ! gh auth status >/dev/null 2>&1; then
     gh auth login
 fi
 
 if ! ssh -T git@github.com 2>&1 | grep -q "successfully authenticated"; then
-    echo "WAARSCHUWING: SSH-authenticatie naar github.com lijkt niet actief." >&2
-    echo "Controleer je SSH-key (~/.ssh/) of voeg hem toe via: gh ssh-key add" >&2
+    echo "FOUT: SSH-authenticatie naar github.com is niet actief." >&2
     exit 1
 fi
 
-# Stap 5: Kloon de repo bij een schone start, of haal alleen remote wijzigingen op
-# bij een bestaande Git-checkout zodat lokale branches en wijzigingen intact blijven.
+# Stap 5: Kloon bij een schone map, of haal alleen remote refs op bij een
+# bestaande Git-checkout zodat lokale branches en wijzigingen behouden blijven.
 echo "==> 5. Repository klonen of status tonen in $PROJECT_DIR..."
 mkdir -p "$(dirname "$PROJECT_DIR")"
 
 if [ -d "$PROJECT_DIR/.git" ]; then
-    echo "Bestaande Git-repo gevonden; haal remote refs op (werkmap blijft ongewijzigd)..."
     git -C "$PROJECT_DIR" fetch --all --prune
     git -C "$PROJECT_DIR" status -sb
 elif [ -e "$PROJECT_DIR" ] && [ -n "$(ls -A "$PROJECT_DIR")" ]; then
@@ -99,8 +127,8 @@ else
 fi
 
 # Stap 6: Plaats een lokale AGENTS.md met repository-specifieke kaders en sluit
-# het bestand uit via `.git/info/exclude` zodat `git status` schoon blijft.
-echo "==> 6. Lokale AGENTS.md aanmaken (genegeerd in git status)..."
+# het bestand uit in `.git/info/exclude` zodat `git status` schoon blijft.
+echo "==> 6. Lokale AGENTS.md aanmaken en uitsluiten in .git/info/exclude..."
 cat << 'EOF' > "$PROJECT_DIR/AGENTS.md"
 # Projectregels voor debian13-infra
 
@@ -131,6 +159,6 @@ if ! grep -qxF "AGENTS.md" "$EXCLUDE_FILE" 2>/dev/null; then
 fi
 
 echo ""
-echo "==> Klaar! Start je sessie met:"
-echo "    cd $PROJECT_DIR && gemini"
+echo "==> Klaar! Ga naar: cd $PROJECT_DIR"
+echo "    Start bijv. met: claude   of   codex"
 SCRIPT
