@@ -194,6 +194,7 @@ cat << 'EOF' > "$AGENTS_TMP"
 - Doel-OS: Debian 13 (Trixie) met ext4 (geen Btrfs, geen Snaps, geen Flatpaks).
 - Houd `preseed.cfg` en `preseed-ansible.cfg` synchroon voor de gedeelde headless basis, maar voeg nooit `ansible-pull` of desktoppakketten toe aan `preseed.cfg`.
 - Desktopinrichting hoort in `local.yml`/`files/`, niet in de preseed-bestanden.
+- Draai `ansible-pull` nooit direct in de `late_command` van de installer: dat gaf eerder een rood foutscherm in de Debian-installer. De `late_command` van `preseed-ansible.cfg` plaatst alleen `first-boot-ansible.sh` en activeert `first-boot-ansible.service`; Ansible draait pas bij de eerste echte boot.
 - Alle Ansible-taken moeten idempotent zijn en ook veilig draaien wanneer de fact `ansible_is_chroot` true is (installatie vanuit chroot).
 
 ## Werkwijze en validatie
