@@ -1,4 +1,3 @@
-cat << 'SCRIPT' > ~/setup-debian13-infra-agent.sh
 #!/usr/bin/env bash
 # ==============================================================================
 # Script:      setup-debian13-infra-agent.sh
@@ -7,20 +6,26 @@ cat << 'SCRIPT' > ~/setup-debian13-infra-agent.sh
 #              repository `henrydenhengst/debian13-infra`.
 #
 # Wat dit script doet:
-#   1. Controleert of vereiste basiscommando's (`git`, `omarchy-pkg-add`, `curl`)
-#      beschikbaar zijn voordat er iets wordt geïnstalleerd of opgehaald.
+#   1. Controleert of vereiste basiscommando's (`git`, `omarchy-pkg-add`,
+#      `curl`, `ssh`, `pacman`) beschikbaar zijn voordat er iets wordt
+#      geïnstalleerd of opgehaald.
 #   2. Installeert ontbrekende officiële Arch-pakketten (`github-cli`, `ansible`,
-#      `ansible-lint`, `tmux`) via `omarchy-pkg-add` (zonder AUR).
+#      `ansible-lint`, `tmux`) via `omarchy-pkg-add` (zonder AUR), in één keer.
 #   3. Installeert optioneel `claude` (Claude Code) en/of `codex` (Codex CLI)
-#      via hun officiële installatiescripts zonder AUR-pakketten.
+#      via hun officiële installatiescripts zonder AUR-pakketten, en zorgt dat
+#      `~/.local/bin` in PATH staat.
 #   4. Controleert GitHub CLI-authenticatie (`gh`) en SSH-toegang tot
 #      `git@github.com` voor klonen, branches en pull requests.
 #   5. Kloont de repository naar `$PROJECT_DIR` bij een nieuwe setup, of haalt
 #      alleen remote refs op (`fetch`) bij een bestaande Git-checkout zodat
 #      lokale wijzigingen en branches niet worden overschreven.
-#   6. Genereert een lokale `AGENTS.md` met projectregels voor `debian13-infra`
-#      en sluit het bestand uit via `.git/info/exclude` zodat `git status`
-#      schoon blijft.
+#   6. Genereert een lokale `AGENTS.md` (voor Codex) en `CLAUDE.md` (voor
+#      Claude Code, verwijst naar AGENTS.md) met projectregels en sluit beide
+#      uit via `.git/info/exclude` zodat `git status` schoon blijft.
+#      - Wordt AGENTS.md door de repo zelf bijgehouden, dan blijft die
+#        ongemoeid.
+#      - Wijkt een bestaande lokale AGENTS.md af, dan wordt eerst een
+#        back-up gemaakt (AGENTS.md.bak.<datum-tijd>).
 #
 # Randvoorwaarden en aannames:
 #   - Draait op Omarchy (Arch Linux-basis met `omarchy-pkg-add`).
@@ -28,7 +33,8 @@ cat << 'SCRIPT' > ~/setup-debian13-infra-agent.sh
 #     officiële tool-installers.
 #   - Verwacht een werkende SSH-sleutel op GitHub voor `git@github.com:...`.
 #   - Werkt idempotent bij herhaald uitvoeren: bestaande pakketten worden niet
-#     opnieuw geïnstalleerd en bestaande repo's worden niet vernietigd.
+#     opnieuw geïnstalleerd, bestaande repo's niet vernietigd en lokale
+#     aanpassingen aan AGENTS.md niet zonder back-up overschreven.
 #
 # Gebruik:
 #   chmod +x ~/setup-debian13-infra-agent.sh
@@ -63,9 +69,17 @@ PROJECT_DIR="$HOME/projects/debian13-infra"
 INSTALL_CLAUDE=1
 INSTALL_CODEX=1
 
+# De officiële installers plaatsen binaries in ~/.local/bin; zorg dat die map
+# in deze sessie gevonden wordt.
+LOCAL_BIN="$HOME/.local/bin"
+case ":$PATH:" in
+    *":$LOCAL_BIN:"*) ;;
+    *) export PATH="$LOCAL_BIN:$PATH" ;;
+esac
+
 # Stap 1: Controleer basisgereedschap vóór netwerk- of pakketacties.
 echo "==> 1. Basisvoorwaarden controleren..."
-for cmd in git omarchy-pkg-add curl; do
+for cmd in git omarchy-pkg-add curl ssh pacman; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         echo "FOUT: vereist commando '$cmd' niet gevonden." >&2
         exit 1
@@ -74,29 +88,39 @@ done
 
 # Stap 2: Installeer alleen officiële Arch-pakketten (geen AUR).
 echo "==> 2. Officiële Arch-pakketten installeren (geen AUR)..."
+missing_pkgs=()
 for pkg in github-cli ansible ansible-lint tmux; do
-    if ! pacman -Qi "$pkg" >/dev/null 2>&1; then
-        omarchy-pkg-add "$pkg"
-    else
+    if pacman -Qi "$pkg" >/dev/null 2>&1; then
         echo "Pakket '$pkg' is al geïnstalleerd."
+    else
+        missing_pkgs+=("$pkg")
     fi
 done
+if [ "${#missing_pkgs[@]}" -gt 0 ]; then
+    omarchy-pkg-add "${missing_pkgs[@]}"
+fi
 
 # Stap 3: Installeer gekozen terminal-agents zonder AUR.
 echo "==> 3. Gekozen terminal-agents installeren (zonder AUR)..."
 if [ "$INSTALL_CLAUDE" -eq 1 ]; then
-    if ! command -v claude >/dev/null 2>&1; then
-        curl -fsSL https://claude.ai/install.sh | bash
-    else
+    if command -v claude >/dev/null 2>&1; then
         echo "Claude Code ('claude') is al aanwezig."
+    else
+        curl -fsSL https://claude.ai/install.sh | bash
+        if ! command -v claude >/dev/null 2>&1; then
+            echo "WAARSCHUWING: 'claude' is geïnstalleerd maar niet gevonden in PATH." >&2
+        fi
     fi
 fi
 
 if [ "$INSTALL_CODEX" -eq 1 ]; then
-    if ! command -v codex >/dev/null 2>&1; then
-        curl -fsSL https://chatgpt.com/codex/install.sh | sh
-    else
+    if command -v codex >/dev/null 2>&1; then
         echo "Codex CLI ('codex') is al aanwezig."
+    else
+        curl -fsSL https://chatgpt.com/codex/install.sh | sh
+        if ! command -v codex >/dev/null 2>&1; then
+            echo "WAARSCHUWING: 'codex' is geïnstalleerd maar niet gevonden in PATH." >&2
+        fi
     fi
 fi
 
@@ -106,8 +130,15 @@ if ! gh auth status >/dev/null 2>&1; then
     gh auth login
 fi
 
-if ! ssh -T git@github.com 2>&1 | grep -q "successfully authenticated"; then
+# `ssh -T git@github.com` eindigt ook bij succes met exitcode 1. Daarom eerst de
+# uitvoer opvangen en pas daarna controleren (anders breekt pipefail de check).
+# BatchMode voorkomt hangen op een wachtwoordvraag; accept-new accepteert de
+# host key van github.com bij de eerste verbinding.
+ssh_out="$(ssh -T -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+    git@github.com 2>&1 || true)"
+if ! grep -q "successfully authenticated" <<<"$ssh_out"; then
     echo "FOUT: SSH-authenticatie naar github.com is niet actief." >&2
+    echo "Uitvoer van ssh: $ssh_out" >&2
     exit 1
 fi
 
@@ -119,17 +150,38 @@ mkdir -p "$(dirname "$PROJECT_DIR")"
 if [ -d "$PROJECT_DIR/.git" ]; then
     git -C "$PROJECT_DIR" fetch --all --prune
     git -C "$PROJECT_DIR" status -sb
-elif [ -e "$PROJECT_DIR" ] && [ -n "$(ls -A "$PROJECT_DIR")" ]; then
+elif [ -e "$PROJECT_DIR" ] && [ ! -d "$PROJECT_DIR" ]; then
+    echo "FOUT: $PROJECT_DIR bestaat al maar is geen map." >&2
+    exit 1
+elif [ -d "$PROJECT_DIR" ] && [ -n "$(ls -A "$PROJECT_DIR")" ]; then
     echo "FOUT: $PROJECT_DIR bestaat al en is niet leeg, maar is geen Git-repository." >&2
     exit 1
 else
     git clone "$REPO_URL" "$PROJECT_DIR"
 fi
 
-# Stap 6: Plaats een lokale AGENTS.md met repository-specifieke kaders en sluit
-# het bestand uit in `.git/info/exclude` zodat `git status` schoon blijft.
-echo "==> 6. Lokale AGENTS.md aanmaken en uitsluiten in .git/info/exclude..."
-cat << 'EOF' > "$PROJECT_DIR/AGENTS.md"
+# Stap 6: Plaats een lokale AGENTS.md (Codex) en CLAUDE.md (Claude Code) met
+# repository-specifieke kaders en sluit ze uit in `.git/info/exclude` zodat
+# `git status` schoon blijft.
+echo "==> 6. Lokale AGENTS.md en CLAUDE.md aanmaken en uitsluiten in .git/info/exclude..."
+
+EXCLUDE_FILE="$PROJECT_DIR/.git/info/exclude"
+mkdir -p "$(dirname "$EXCLUDE_FILE")"
+touch "$EXCLUDE_FILE"
+
+add_exclude() {
+    grep -qxF "$1" "$EXCLUDE_FILE" || echo "$1" >> "$EXCLUDE_FILE"
+}
+
+is_tracked() {
+    git -C "$PROJECT_DIR" ls-files --error-unmatch "$1" >/dev/null 2>&1
+}
+
+AGENTS_FILE="$PROJECT_DIR/AGENTS.md"
+AGENTS_TMP="$(mktemp)"
+trap 'rm -f "$AGENTS_TMP"' EXIT
+
+cat << 'EOF' > "$AGENTS_TMP"
 # Projectregels voor debian13-infra
 
 ## Bestanden en doel
@@ -141,24 +193,48 @@ cat << 'EOF' > "$PROJECT_DIR/AGENTS.md"
 ## Technische kaders
 - Doel-OS: Debian 13 (Trixie) met ext4 (geen Btrfs, geen Snaps, geen Flatpaks).
 - Houd `preseed.cfg` en `preseed-ansible.cfg` synchroon voor gedeelde basisinstellingen, maar voeg nooit `ansible-pull` toe aan `preseed.cfg`.
-- Alle Ansible-taken moeten idempotent zijn en veilig draaien wanneer `ansible_is_chroot=true` is gezet.
+- Alle Ansible-taken moeten idempotent zijn en ook veilig draaien wanneer de fact `ansible_is_chroot` true is (installatie vanuit chroot).
 
 ## Werkwijze en validatie
 1. Werk nooit direct op `main`. Maak eerst een feature-branch aan (`git switch -c feat/<korte-naam>`).
 2. Draai na wijzigingen in Ansible- of shellbestanden altijd:
    - `ansible-lint`
-   - `ansible-playbook --syntax-check local.yml`
+   - `ansible-playbook -i localhost, --syntax-check local.yml`
    - `bash -n first-boot-ansible.sh`
 3. Los lint- of syntaxfouten zelfstandig op voordat je afrondt.
 4. Toon aan het einde `git status`, `git diff --stat` en een korte samenvatting.
 EOF
 
-EXCLUDE_FILE="$PROJECT_DIR/.git/info/exclude"
-if ! grep -qxF "AGENTS.md" "$EXCLUDE_FILE" 2>/dev/null; then
-    echo "AGENTS.md" >> "$EXCLUDE_FILE"
+if is_tracked AGENTS.md; then
+    echo "AGENTS.md wordt door de repository zelf bijgehouden; lokale versie niet aangepast."
+else
+    if [ -f "$AGENTS_FILE" ] && ! cmp -s "$AGENTS_TMP" "$AGENTS_FILE"; then
+        backup="$AGENTS_FILE.bak.$(date +%Y%m%d-%H%M%S)"
+        cp "$AGENTS_FILE" "$backup"
+        echo "Bestaande AGENTS.md wijkt af; back-up gemaakt: $backup"
+    fi
+    cp "$AGENTS_TMP" "$AGENTS_FILE"
+    add_exclude "AGENTS.md"
+    add_exclude "AGENTS.md.bak.*"
+fi
+
+# Claude Code leest CLAUDE.md, niet AGENTS.md; laat het naar AGENTS.md verwijzen.
+CLAUDE_FILE="$PROJECT_DIR/CLAUDE.md"
+if is_tracked CLAUDE.md; then
+    echo "CLAUDE.md wordt door de repository zelf bijgehouden; lokale versie niet aangepast."
+elif [ ! -f "$CLAUDE_FILE" ]; then
+    echo "@AGENTS.md" > "$CLAUDE_FILE"
+    add_exclude "CLAUDE.md"
+else
+    echo "Lokale CLAUDE.md bestaat al; niet overschreven."
+    add_exclude "CLAUDE.md"
 fi
 
 echo ""
 echo "==> Klaar! Ga naar: cd $PROJECT_DIR"
 echo "    Start bijv. met: claude   of   codex"
-SCRIPT
+login_path="$(bash -lc 'echo "$PATH"' 2>/dev/null || true)"
+if ! grep -qF ":$LOCAL_BIN:" <<<":$login_path:"; then
+    echo "    Let op: $LOCAL_BIN staat niet standaard in je PATH."
+    echo "    Voeg toe aan je shellconfig: export PATH=\"\$HOME/.local/bin:\$PATH\""
+fi
