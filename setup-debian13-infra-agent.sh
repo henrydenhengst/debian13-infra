@@ -185,14 +185,15 @@ cat << 'EOF' > "$AGENTS_TMP"
 # Projectregels voor debian13-infra
 
 ## Bestanden en doel
-- `preseed.cfg`: Alleen kale headless Debian 13 (Trixie) installatie zonder Ansible-pull.
-- `preseed-ansible.cfg`: Headless Debian 13 (Trixie) inclusief koppeling naar `local.yml` (`ansible-pull` / `first-boot-ansible.*`).
-- `first-boot-ansible.sh` & `first-boot-ansible.service`: Systemd first-boot uitvoering van Ansible na installatie.
-- `local.yml` & `files/`: Playbook, rollen en configuratiebestanden.
+- `preseed.cfg`: Kale headless Debian 13 (Trixie) server. Geen desktop, geen Ansible-pull.
+- `preseed-ansible.cfg`: Desktop-pc. Bouwt voort op dezelfde kale headless basis als `preseed.cfg` en maakt er via `ansible-pull` (`local.yml`, `first-boot-ansible.*`) een desktop van.
+- `first-boot-ansible.sh` & `first-boot-ansible.service`: Systemd first-boot uitvoering van Ansible na installatie (alleen gebruikt door `preseed-ansible.cfg`).
+- `local.yml` & `files/`: Playbook, rollen en configuratiebestanden die de headless basis tot desktop-pc maken.
 
 ## Technische kaders
 - Doel-OS: Debian 13 (Trixie) met ext4 (geen Btrfs, geen Snaps, geen Flatpaks).
-- Houd `preseed.cfg` en `preseed-ansible.cfg` synchroon voor gedeelde basisinstellingen, maar voeg nooit `ansible-pull` toe aan `preseed.cfg`.
+- Houd `preseed.cfg` en `preseed-ansible.cfg` synchroon voor de gedeelde headless basis, maar voeg nooit `ansible-pull` of desktoppakketten toe aan `preseed.cfg`.
+- Desktopinrichting hoort in `local.yml`/`files/`, niet in de preseed-bestanden.
 - Alle Ansible-taken moeten idempotent zijn en ook veilig draaien wanneer de fact `ansible_is_chroot` true is (installatie vanuit chroot).
 
 ## Werkwijze en validatie
