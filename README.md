@@ -138,13 +138,13 @@ about\:policies
 
 ## Doel
 
-Een Debian 13 (Trixie)-installatie starten via netboot.xyz 3.0.3, waarbij de installer automatisch `preseed.cfg` ophaalt van `https://freeboot.nl/config/preseed.cfg`. De preseed voorziet in LVM/ext4-partitionering, installatie van Ansible en een volledige desktop-configuratie via `ansible-pull`.
+Een Debian 13 (Trixie)-installatie starten via netboot.xyz 3.0.3, waarbij de installer automatisch `preseed.cfg` ophaalt van `https://raw.githubusercontent.com/henrydenhengst/debian13-infra/main/preseed-ansible.cfg`. De preseed voorziet in LVM/ext4-partitionering, installatie van Ansible en een volledige desktop-configuratie via `ansible-pull`.
 
 ## Vereisten
 
 - Toegang tot netboot.xyz in UEFI-modus.
 - Netwerktoegang vanuit de installer-omgeving tot freeboot.nl (DHCP of correcte netwerkinstellingen).
-- Het preseed-bestand op `https://freeboot.nl/config/preseed.cfg` is bereikbaar en bevat de gewenste configuratie.
+- Het preseed-bestand op `https://raw.githubusercontent.com/henrydenhengst/debian13-infra/main/preseed-ansible.cfg` is bereikbaar en bevat de gewenste configuratie.
 
 ---
 
@@ -165,13 +165,13 @@ Navigeer in het hoofdmenu naar **Utilities (UEFI)** en selecteer deze optie.
 Kies **Kernel cmdline params**. Voer exact de volgende regel in en bevestig met Enter:
 
 ```
-auto=true priority=critical url=https://freeboot.nl/config/preseed.cfg
+auto=true priority=critical url=https://raw.githubusercontent.com/henrydenhengst/debian13-infra/main/preseed-ansible.cfg
 ```
 
 **Toelichting (geverifieerd):**
 
 - `url=` is een officiële alias voor `preseed/url=` en wordt door de Debian-installer herkend.
-- `auto=true` en `priority=critical` zorgen voor een installatie met zo weinig mogelijk vragen, maar garanderen **geen volledige automatisering**. Of de installatie zonder tussenkomst verloopt, hangt af van de volledigheid van `preseed.cfg`.
+- `auto=true` en `priority=critical` zorgen voor een installatie met zo weinig mogelijk vragen, maar garanderen **geen volledige automatisering**. Of de installatie zonder tussenkomst verloopt, hangt af van de volledigheid van `preseed-ansible.cfg`.
 
 **Bevestiging in de netboot.xyz-interface:**
 
@@ -198,7 +198,7 @@ Voer de controle uit zodra de installer is gestart:
    cat /proc/cmdline
    ```
 
-3. Controleer of `url=https://freeboot.nl/config/preseed.cfg` (of `preseed/url=`) in de output staat.
+3. Controleer of `url=https://raw.githubusercontent.com/henrydenhengst/debian13-infra/main/preseed-ansible.cfg` (of `preseed/url=`) in de output staat.
 
 ### Als de parameter ontbreekt
 
@@ -209,7 +209,7 @@ Voer de controle uit zodra de installer is gestart:
 
 ### Als de parameter aanwezig is maar de preseed niet wordt geladen
 
-- Controleer de bereikbaarheid van `https://freeboot.nl/config/preseed.cfg` vanuit de installer.
+- Controleer de bereikbaarheid van `https://raw.githubusercontent.com/henrydenhengst/debian13-infra/main/preseed-ansible.cfg` vanuit de installer.
 - Controleer de systeemklok (HTTPS-certificaatvalidatie kan falen bij een foutieve klok).
 - Voeg pas daarna tijdelijk `debian-installer/allow_unauthenticated_ssl=true` toe als troubleshooting-maatregel.
 
